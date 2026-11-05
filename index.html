@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Financial Damage Report</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap">
+<style>
+:root{--bg:#f4f5f9;--card:#fff;--ink:#14213d;--mut:#6b7488;--line:#e3e6ef;--gold:#f5a524;--ok:#0f766e;--bad:#c2410c;--r:14px}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1424;--card:#172038;--ink:#e8ecf8;--mut:#93a0bd;--line:#26314e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+nav{position:fixed;z-index:5;background:var(--ink);display:flex}
+nav a{color:#c9d1e6;text-decoration:none;padding:12px 14px;font-weight:600;white-space:nowrap}
+nav a.on{color:var(--gold)}
+main{padding:20px 16px 90px}
+@media(min-width:800px){nav{inset:0 auto 0 0;width:210px;flex-direction:column;padding:20px 10px}main{margin-left:210px;padding:28px 34px}}
+@media(max-width:799px){nav{inset:auto 0 0 0;overflow-x:auto;justify-content:space-between}}
+h1{font-size:clamp(26px,5vw,42px);line-height:1.1;margin:0 0 6px;font-weight:800}h2{margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:16px;overflow-x:auto}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.stat b{display:block;font-size:22px}.stat span{color:var(--mut);font-size:13px}
+.hero{background:var(--ink);color:#fff;border-radius:var(--r);padding:26px 22px;margin-bottom:16px}
+.hero b{color:var(--gold)}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-width:100%}
+button{cursor:pointer;font-weight:600}button.p{background:var(--gold);border-color:var(--gold);color:#14213d}
+button.d{color:var(--bad)}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--gold)}
+label{display:block;font-weight:600;font-size:13px;margin:10px 0 4px}form input,form select,form textarea{width:100%}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.n,th.n{text-align:right}.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.row>*{flex:1 1 130px}
+.bar{height:8px;background:var(--line);border-radius:9px;min-width:90px}.bar i{display:block;height:100%;background:var(--ok);border-radius:9px}
+.tag{padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700}.pend{background:#fdebd9;color:var(--bad)}.done{background:#d5f2ee;color:var(--ok)}
+.share{display:flex;gap:8px;margin:6px 0}.share input:first-child{flex:2}.share input:nth-child(2){flex:1}
+#toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:10px;z-index:9;display:none}
+#login{max-width:340px;margin:12vh auto;padding:0 16px}.cw{position:relative;height:280px}
+section{display:none}section.on{display:block}
+</style></head><body>
+<div id="toast" role="status"></div>
+<div id="login" hidden><h1>Sign in</h1><p style="color:var(--mut)">Private tracker. Only the owner account can enter.</p>
+<form id="lf"><label>Email</label><input id="le" type="email" required autocomplete="username"><label>Password</label><input id="lp" type="password" required autocomplete="current-password"><br><br><button class="p" style="width:100%">Sign in</button></form></div>
+
+<div id="app" hidden>
+<nav><a href="#dash">Dashboard</a><a href="#add">Add expense</a><a href="#hist">History</a><a href="#recv">Settlements</a><a href="#ana">Analytics</a><a href="#cats">Categories</a><a href="#" id="out">Sign out</a></nav>
+<main>
+<section id="dash"><div class="hero"><h1 id="slog"></h1><div>Total damage so far: <b id="dmg"></b></div></div><div class="grid" id="stats"></div><div class="card" style="margin-top:16px"><h2>Summaries</h2><div id="sums"></div></div></section>
+
+<section id="add"><h2>Add expense</h2><form class="card" id="ef">
+<label>Serial no.</label><input id="sn" disabled>
+<label>Date</label><input id="dt" type="date" required>
+<label>What did you spend on?</label><input id="ds" required maxlength="200">
+<label>Amount (₹)</label><input id="amt" type="number" min="0.01" step="0.01" inputmode="decimal" required>
+<label>Category</label><select id="cat"></select>
+<label>Who paid?</label>
+<select id="pb"><option value="self">I paid (Myself)</option><option value="other">Someone else paid for me</option></select>
+<div id="pw" hidden><label>Who paid the bill?</label><input id="pbn" list="pl" placeholder="Search or add person who paid"></div>
+<label>Paid for</label><select id="pf"><option value="self">Myself</option><option value="others">Someone else</option><option value="both">Myself and someone else</option></select>
+<div id="share" hidden><label>Who shares this?</label><div id="rows"></div>
+<div class="row"><button type="button" id="addp">+ Add person</button><label style="margin:0;display:flex;gap:8px;align-items:center;flex:2"><input type="checkbox" id="eq" style="width:auto" checked> Split equally</label></div>
+<div id="chk" style="color:var(--mut)"></div><datalist id="pl"></datalist></div>
+<label>Notes (optional)</label><textarea id="nt" rows="2"></textarea><br><br><button class="p" style="width:100%">Save expense</button></form></section>
+
+<section id="hist"><h2>Expense history</h2><div class="card"><div class="row">
+<input id="q" placeholder="Search"><select id="fc"></select><select id="fp"></select><input id="ff" type="date" title="From"><input id="ft" type="date" title="To"><input id="fm" type="month" title="Month">
+<select id="so"><option value="n">Newest</option><option value="o">Oldest</option><option value="h">Highest amount</option><option value="l">Lowest amount</option></select></div>
+<div id="ht"></div><button id="more" hidden>Load more</button></div></section>
+
+<section id="recv"><h2>Settlements & Balances</h2><div class="card" id="rt"></div><div class="card"><h2>Repayment & settlement history</h2><div id="rh"></div></div></section>
+
+<section id="ana"><h2>Analytics</h2><div class="row"><select id="ar"><option value="week">This week</option><option value="month" selected>This month</option><option value="last">Last month</option><option value="3m">Last 3 months</option><option value="year">This year</option><option value="custom">Custom range</option></select><input id="af" type="date"><input id="at" type="date"></div>
+<div class="grid" id="as"></div><div class="grid" style="margin-top:16px"><div class="card"><h2>By category</h2><div class="cw"><canvas id="c1"></canvas></div></div><div class="card"><h2>Monthly trend</h2><div class="cw"><canvas id="c2"></canvas></div></div><div class="card"><h2>Myself vs others</h2><div class="cw"><canvas id="c3"></canvas></div></div></div>
+<div class="grid"><div class="card"><h2>Top categories</h2><div id="t1"></div></div><div class="card"><h2>Top people</h2><div id="t2"></div></div><div class="card"><h2>Highest expenses</h2><div id="t3"></div></div></div></section>
+
+<section id="cats"><h2>Categories</h2><div class="card"><form class="row" id="cf"><input id="cn" placeholder="New category" required maxlength="40"><button class="p">Add category</button></form><div id="cl"></div></div></section>
+</main></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+/* ===== CONFIGURATION: paste your Supabase values (Project Settings > API). Use the anon/publishable key only. ===== */
+const CFG={url:"https://ohupswialgnebvmtroxv.supabase.co",key:"sb_publishable_0b1Rgg1TWJr92BmrQwE9dA_941hLguF"};
+/* ========================================================================================================== */
+const sb=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true}});
+const $=s=>document.querySelector(s),inr=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(n||0);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ld=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const DEF=["Food & Dining","Groceries","Transportation","Fuel","Shopping","Entertainment","Travel","Accommodation","Health","Bills & Utilities","Subscriptions","Personal Care","Other"];
+const SLOG=["My salary has two destinations:my account and somebody else's UPI","My money has wings. It never stays!","Saving money is a beautiful dream. Spending it is my reality.","I don’t track my savings. I track my financial damage!","Salary credited. Financial freedom denied."];
+let S={cats:[],people:[],exp:[],rep:[]},rows=[],shown=50,charts={};
+const toast=t=>{const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display="none",3500)};
+const cn=id=>S.cats.find(c=>c.id===id)?.name||"Uncategorised",pn=id=>S.people.find(p=>p.id===id)?.name||"?";
+const mine=e=>e.expense_allocations.filter(a=>!a.person_id).reduce((s,a)=>s+ +a.amount,0);
+const sum=(a,f)=>a.reduce((s,x)=>s+ +f(x),0);
+
+/* ---------- auth ---------- */
+$("#lf").onsubmit=async e=>{e.preventDefault();const{error}=await sb.auth.signInWithPassword({email:$("#le").value,password:$("#lp").value});error?toast(error.message):start()};
+$("#out").onclick=async e=>{e.preventDefault();await sb.auth.signOut();location.reload()};
+(async()=>{const{data}=await sb.auth.getSession();data.session?start():$("#login").hidden=false})();
+
+async function load(){
+  const r=await Promise.all([sb.from("categories").select("*").order("name"),sb.from("people").select("*").order("name"),
+   sb.from("expenses").select("*,expense_allocations(*)").order("expense_date",{ascending:false}),sb.from("repayments").select("*").order("paid_on",{ascending:false})]);
+  const bad=r.find(x=>x.error);if(bad)return toast(bad.error.message);
+  [S.cats,S.people,S.exp,S.rep]=r.map(x=>x.data);
+  if(!S.cats.length){const{data}=await sb.from("categories").insert(DEF.map(name=>({name}))).select();S.cats=(data||[]).sort((a,b)=>a.name.localeCompare(b.name))}
+}
+async function start(){$("#login").hidden=true;$("#app").hidden=false;$("#dt").value=ld(new Date());await load();addEventListener("hashchange",route);route()}
+function route(){const v=location.hash.slice(1)||"dash";document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id===v));
+  document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("on",a.hash==="#"+v));scrollTo(0,0);({dash,add:fillAdd,hist,recv,ana,cats:catsV}[v]||dash)()}
+const opts=(a,first)=>(first?`<option value="">${first}</option>`:"")+a.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("");
+
+/* ---------- settlements & balances ---------- */
+function recv_(){
+  return S.people.map(p=>{
+    const theyOwe=sum(S.exp.filter(e=>!e.payer_id).flatMap(e=>e.expense_allocations).filter(a=>a.person_id===p.id),a=>a.amount);
+    const iOwe=sum(S.exp.filter(e=>e.payer_id===p.id).flatMap(e=>e.expense_allocations).filter(a=>!a.person_id),a=>a.amount);
+    const theyPaid=sum(S.rep.filter(r=>r.person_id===p.id&&(!r.direction||r.direction==="received")),r=>r.amount);
+    const iPaid=sum(S.rep.filter(r=>r.person_id===p.id&&r.direction==="paid"),r=>r.amount);
+    const net=(theyOwe-theyPaid)-(iOwe-iPaid);
+    return{...p,theyOwe,iOwe,theyPaid,iPaid,net};
+  }).filter(p=>p.theyOwe>0||p.iOwe>0||p.theyPaid>0||p.iPaid>0);
+}
+
+/* ---------- dashboard ---------- */
+function dash(){
+  $("#slog").textContent=SLOG[Math.floor(Math.random()*SLOG.length)];
+  const t=sum(S.exp,e=>e.amount),me=sum(S.exp,mine),R=recv_(),ym=ld(new Date()).slice(0,7);
+  const toCollect=sum(R.filter(r=>r.net>0.005),r=>r.net);
+  const toPay=sum(R.filter(r=>r.net<-0.005),r=>Math.abs(r.net));
+  $("#dmg").textContent=inr(t);
+  const st=[["Total spent",inr(t)],["This month",inr(sum(S.exp.filter(e=>e.expense_date.startsWith(ym)),e=>e.amount))],["On myself",inr(me)],["On others",inr(t-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)],["Transactions",S.exp.length]];
+  $("#stats").innerHTML=st.map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
+  const by=k=>{const m={};S.exp.forEach(e=>m[e.expense_date.slice(0,k)]=(m[e.expense_date.slice(0,k)]||0)+ +e.amount);return Object.entries(m).sort().reverse()};
+  const tb=(h,a)=>`<table><tr><th>${h}</th><th class="n">Spent</th></tr>${a.map(([k,v])=>`<tr><td>${k}</td><td class="n">${inr(v)}</td></tr>`).join("")||"<tr><td colspan=2>No expenses yet. Add your first one.</td></tr>"}</table>`;
+  $("#sums").innerHTML=tb("Month",by(7).slice(0,12))+"<br>"+tb("Year",by(4));
+}
+
+/* ---------- add expense ---------- */
+function fillAdd(){
+  $("#cat").innerHTML=opts(S.cats);
+  $("#pl").innerHTML=S.people.map(p=>`<option value="${esc(p.name)}">`).join("");
+  $("#sn").value=S.exp.length+1;
+  $("#pb").value="self";
+  $("#pw").hidden=true;
+  $("#pbn").value="";
+  $("#pf").innerHTML='<option value="self">Myself</option><option value="others">Someone else</option><option value="both">Myself and someone else</option>';
+  setPf();
+}
+$("#pb").onchange=()=>{
+  const isOther=$("#pb").value==="other";
+  $("#pw").hidden=!isOther;
+  if(isOther){
+    $("#pf").innerHTML='<option value="self">Myself (they covered me — I owe them)</option><option value="both">Group split (they paid — I owe my share)</option>';
+  }else{
+    $("#pf").innerHTML='<option value="self">Myself</option><option value="others">Someone else</option><option value="both">Myself and someone else</option>';
+  }
+  setPf();
+};
+function setPf(){
+  const pf=$("#pf").value;
+  $("#share").hidden=pf==="self";
+  const keep=rows.filter(r=>!r.fixed);
+  rows=(pf==="both"?[{name:"Myself",fixed:1,amt:0}]:[]).concat(keep.length?keep:[{name:"",amt:0}]);
+  drawRows();
+}
+function drawRows(){$("#rows").innerHTML=rows.map((r,i)=>`<div class="share"><input list="pl" data-i="${i}" data-k="name" value="${esc(r.name)}" placeholder="Search or add a person" ${r.fixed?"disabled":""}><input type="number" step="0.01" min="0" inputmode="decimal" data-i="${i}" data-k="amt" value="${r.amt||""}" placeholder="₹"><button type="button" class="d" data-x="${i}" ${r.fixed?"hidden":""} aria-label="Remove">✕</button></div>`).join("");calc()}
+function calc(){const a=+$("#amt").value||0;if($("#eq").checked&&rows.length){const n=rows.length,e=Math.floor(a/n*100)/100;rows.forEach((r,i)=>r.amt=i<n-1?e:+(a-e*(n-1)).toFixed(2));
+  document.querySelectorAll('#rows [data-k=amt]').forEach((x,i)=>{x.value=rows[i].amt||"";x.disabled=true})}else document.querySelectorAll('#rows [data-k=amt]').forEach(x=>x.disabled=false);
+  const s=sum(rows,r=>r.amt||0),ok=Math.abs(s-a)<=0.01;$("#chk").textContent=`Shares total ${inr(s)} of ${inr(a)}${ok?" ✓":" — must match the amount"}`}
+$("#rows").oninput=e=>{const t=e.target;if(t.dataset.i!=null){rows[t.dataset.i][t.dataset.k]=t.dataset.k==="amt"?+t.value:t.value;calc()}};
+$("#rows").onclick=e=>{const x=e.target.dataset.x;if(x!=null){rows.splice(x,1);drawRows()}};
+$("#addp").onclick=()=>{rows.push({name:"",amt:0});drawRows()};$("#pf").onchange=setPf;$("#eq").onchange=calc;$("#amt").oninput=calc;
+async function pid(name){let p=S.people.find(x=>x.name.toLowerCase()===name.toLowerCase());if(p)return p.id;
+  const{data,error}=await sb.from("people").insert({name}).select().single();if(error)throw error;S.people.push(data);return data.id}
+$("#ef").onsubmit=async e=>{
+  e.preventDefault();
+  const amount=+$("#amt").value, pf=$("#pf").value, isOther=$("#pb").value==="other";
+  if(!(amount>0))return toast("Enter an amount above zero");
+  let payerId=null;
+  if(isOther){
+    const pn=$("#pbn").value.trim();
+    if(!pn)return toast("Enter the name of the person who paid");
+    if(pn.toLowerCase()==="myself")return toast("Select 'I paid' if you paid");
+    payerId=await pid(pn);
+  }
+  try{
+    let al;
+    if(pf==="self")al=[{person_id:null,amount}];
+    else{
+      const names=rows.map(r=>r.name.trim().toLowerCase());
+      if(names.some(n=>!n))return toast("Add a name for every row");
+      if(new Set(names).size<names.length)return toast("A person is listed twice");
+      if(rows.some(r=>!r.fixed&&r.name.trim().toLowerCase()==="myself"))return toast("“Myself” is added automatically");
+      if(Math.abs(sum(rows,r=>r.amt)-amount)>0.01)return toast("Shares must add up to the expense amount");
+      al=[];
+      for(const r of rows)al.push({person_id:r.fixed?null:await pid(r.name.trim()),amount:+r.amt});
+    }
+    const{error}=await sb.rpc("add_expense",{p_date:$("#dt").value,p_desc:$("#ds").value.trim(),p_amount:amount,p_cat:$("#cat").value||null,p_for:pf,p_notes:$("#nt").value||null,p_allocs:al,p_payer:payerId});
+    if(error)throw error;
+    toast("Expense saved");
+    $("#ef").reset();
+    $("#pb").value="self";
+    $("#pw").hidden=true;
+    $("#dt").value=ld(new Date());
+    rows=[];
+    await load();
+    fillAdd();
+  }catch(x){toast(x.message)}
+};
+
+/* ---------- history ---------- */
+function hist(){const v=x=>$(x).value,keepC=v("#fc"),keepP=v("#fp");$("#fc").innerHTML=opts(S.cats,"All categories");$("#fp").innerHTML=opts(S.people,"All people");$("#fc").value=keepC;$("#fp").value=keepP;drawHist()}
+function filt(){const q=$("#q").value.toLowerCase(),c=$("#fc").value,p=$("#fp").value,f=$("#ff").value,t=$("#ft").value,m=$("#fm").value;
+  let a=S.exp.filter(e=>(!q||(e.description+" "+(e.notes||"")).toLowerCase().includes(q))&&(!c||e.category_id===c)&&(!p||(e.payer_id===p||e.expense_allocations.some(x=>x.person_id===p)))&&(!f||e.expense_date>=f)&&(!t||e.expense_date<=t)&&(!m||e.expense_date.startsWith(m)));
+  const so=$("#so").value;return a.sort((x,y)=>so==="o"?x.expense_date.localeCompare(y.expense_date):so==="h"?y.amount-x.amount:so==="l"?x.amount-y.amount:y.expense_date.localeCompare(x.expense_date))}
+function drawHist(){const a=filt(),pfl={self:"Myself",others:"Someone else",both:"Myself + others"};
+  $("#ht").innerHTML=`<table><tr><th>S.No.</th><th>Date</th><th>Description</th><th>Category</th><th class="n">Amount</th><th>Paid by</th><th>Paid for</th><th>Shares</th><th>Actions</th></tr>${a.slice(0,shown).map((e,i)=>{
+    const payerTag=e.payer_id?`<span class="tag pend">${esc(pn(e.payer_id))}</span>`:`<span class="tag done">Myself</span>`;
+    const shareDesc=e.expense_allocations.filter(x=>x.person_id).map(x=>esc(pn(x.person_id))+" "+inr(x.amount)).join(", ")||(e.payer_id?"You owe "+esc(pn(e.payer_id)):"—");
+    return `<tr><td>${i+1}</td><td>${e.expense_date}</td><td>${esc(e.description)}</td><td>${esc(cn(e.category_id))}</td><td class="n">${inr(e.amount)}</td><td>${payerTag}</td><td>${pfl[e.paid_for]||e.paid_for}</td><td>${shareDesc}</td><td><button data-v="${e.id}">View</button> <button class="d" data-d="${e.id}">Delete</button></td></tr>`;
+  }).join("")||'<tr><td colspan="9">No matching expenses.</td></tr>'}</table>`;
+  $("#more").hidden=a.length<=shown}
+["#q","#fc","#fp","#ff","#ft","#fm","#so"].forEach(s=>$(s).oninput=()=>{shown=50;drawHist()});$("#more").onclick=()=>{shown+=50;drawHist()};
+$("#ht").onclick=async e=>{const d=e.target.dataset;if(d.v){const x=S.exp.find(y=>y.id===d.v);const payerTxt=x.payer_id?`Paid by: ${pn(x.payer_id)}`:"Paid by: Myself";alert(`${x.description}\n${x.expense_date} · ${inr(x.amount)}\n${payerTxt}\n${x.notes||"No notes"}\n\nShares:\n`+x.expense_allocations.map(a=>(a.person_id?pn(a.person_id):"Myself")+": "+inr(a.amount)).join("\n"))}
+  if(d.d&&confirm("Delete this expense and its shares? Balances will update.")){const{error}=await sb.from("expenses").delete().eq("id",d.d);if(error)return toast(error.message);await load();drawHist();toast("Deleted")}};
+
+/* ---------- settlements & money to collect / owe ---------- */
+function recv(){
+  const R=recv_();
+  $("#rt").innerHTML=`<table><tr><th>Person</th><th class="n">They owe you</th><th class="n">You owe them</th><th class="n">Repayments</th><th>Net balance</th><th>Status</th><th>Action</th></tr>${R.map(p=>{
+    const net=p.net;
+    const theyOweMe=net>0.005;
+    const iOweThem=net<-0.005;
+    let netHtml=`<b style="color:var(--mut)">${inr(0)}</b>`;
+    let statusHtml=`<span class="tag done">Settled</span>`;
+    let actHtml=`<span style="color:var(--ok)">✓ All clear</span>`;
+    if(theyOweMe){
+      netHtml=`<b style="color:var(--ok)">+${inr(net)}</b>`;
+      statusHtml=`<span class="tag pend">They owe you</span>`;
+      actHtml=`<div class="row" style="margin:0;gap:4px;flex-wrap:nowrap"><input type="number" min="0.01" step="0.01" id="r${p.id}" placeholder="₹" style="width:75px"><button data-p="${p.id}" data-dir="received">Collect</button><button data-all="${p.id}" data-dir="received" data-l="${net}">Mark received</button></div>`;
+    }else if(iOweThem){
+      const absNet=Math.abs(net);
+      netHtml=`<b style="color:var(--bad)">-${inr(absNet)}</b>`;
+      statusHtml=`<span class="tag" style="background:#fee2e2;color:#b91c1c">You owe them</span>`;
+      actHtml=`<div class="row" style="margin:0;gap:4px;flex-wrap:nowrap"><input type="number" min="0.01" step="0.01" id="r${p.id}" placeholder="₹" style="width:75px"><button data-p="${p.id}" data-dir="paid" class="p">Pay</button><button data-all="${p.id}" data-dir="paid" data-l="${absNet}" class="p" style="background:var(--ok);border-color:var(--ok);color:#fff">Settle & Strike</button></div>`;
+    }
+    const reps=[];
+    if(p.theyPaid>0)reps.push(`Got ${inr(p.theyPaid)}`);
+    if(p.iPaid>0)reps.push(`Paid ${inr(p.iPaid)}`);
+    return `<tr><td><b>${esc(p.name)}</b></td><td class="n">${inr(p.theyOwe)}</td><td class="n">${inr(p.iOwe)}</td><td class="n" style="font-size:12px;color:var(--mut)">${reps.join("<br>")||"—"}</td><td>${netHtml}</td><td>${statusHtml}</td><td>${actHtml}</td></tr>`;
+  }).join("")||'<tr><td colspan="7">No balances or debts yet. Add an expense to get started.</td></tr>'}</table>`;
+  $("#rh").innerHTML=`<table><tr><th>Date</th><th>Person</th><th>Type</th><th class="n">Amount</th><th></th></tr>${S.rep.map(r=>{
+    const isPaid=r.direction==="paid";
+    return `<tr><td>${r.paid_on}</td><td>${esc(pn(r.person_id))}</td><td><span class="tag ${isPaid?"pend":"done"}">${isPaid?"You repaid them":"They paid you"}</span></td><td class="n">${inr(r.amount)}</td><td><button class="d" data-rd="${r.id}">Delete</button></td></tr>`;
+  }).join("")||'<tr><td colspan="5">No repayments recorded.</td></tr>'}</table>`;
+}
+async function pay(person,amt,dir="received"){
+  if(!(amt>0))return toast("Enter an amount above zero");
+  const{error}=await sb.from("repayments").insert({person_id:person,amount:amt,paid_on:ld(new Date()),direction:dir});
+  if(error)return toast(error.message);
+  await load();recv();toast(dir==="paid"?"Payment recorded (debt settled)":"Repayment received recorded");
+}
+$("#recv").onclick=async e=>{
+  const d=e.target.dataset;
+  if(d.p){const amt=+$("#r"+d.p).value;pay(d.p,amt,d.dir||"received")}
+  if(d.all&&confirm(`Record ${inr(+d.l)} as ${d.dir==="paid"?"paid to settle your debt":"received"}?`))pay(d.all,+d.l,d.dir||"received");
+  if(d.rd&&confirm("Delete this repayment? The balance will go back up.")){await sb.from("repayments").delete().eq("id",d.rd);await load();recv()}
+};
+
+/* ---------- analytics ---------- */
+function rng(k){const n=new Date(),y=n.getFullYear(),m=n.getMonth();let f,t=n;
+  if(k==="week"){f=new Date(n);f.setDate(n.getDate()-((n.getDay()+6)%7))}else if(k==="month")f=new Date(y,m,1);
+  else if(k==="last"){f=new Date(y,m-1,1);t=new Date(y,m,0)}else if(k==="3m")f=new Date(y,m-2,1);else if(k==="year")f=new Date(y,0,1);
+  else return[$("#af").value||"0000-00-00",$("#at").value||"9999-12-31"];return[ld(f),ld(t)]}
+const topN=(m,n=5)=>Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,n);
+const lst=a=>a.length?`<table>${a.map(([k,v])=>`<tr><td>${esc(k)}</td><td class="n">${inr(v)}</td></tr>`).join("")}</table>`:"No data in this range.";
+function mk(id,cfg){charts[id]?.destroy();charts[id]=new Chart($("#"+id),{...cfg,options:{responsive:true,maintainAspectRatio:false,...(cfg.options||{})}})}
+function ana(){const[f,t]=rng($("#ar").value);$("#af").hidden=$("#at").hidden=$("#ar").value!=="custom";
+  const a=S.exp.filter(e=>e.expense_date>=f&&e.expense_date<=t),tot=sum(a,e=>e.amount),me=sum(a,mine);
+  const first=a.length?a.map(e=>e.expense_date).sort()[0]:ld(new Date()),from=f>first?f:first,today=ld(new Date()),to=t<today?t:today;
+  const days=Math.max(1,Math.round((new Date(to)-new Date(from))/864e5)+1),months=new Set(a.map(e=>e.expense_date.slice(0,7))).size||1,R=recv_();
+  const toCollect=sum(R.filter(r=>r.net>0.005),r=>r.net);
+  const toPay=sum(R.filter(r=>r.net<-0.005),r=>Math.abs(r.net));
+  $("#as").innerHTML=[["Spent",inr(tot)],["Avg per day",inr(tot/days)],["Avg per month",inr(tot/months)],["On myself",inr(me)],["On others",inr(tot-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)]].map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
+  const C={},M={},P={},pal=["#14213d","#f5a524","#0f766e","#c2410c","#6d5dfc","#2a9d8f","#e76f51","#8ab17d","#b56576","#457b9d","#adb5bd"];
+  a.forEach(e=>{const c=cn(e.category_id);C[c]=(C[c]||0)+ +e.amount;const m=e.expense_date.slice(0,7);M[m]=(M[m]||0)+ +e.amount;e.expense_allocations.filter(x=>x.person_id).forEach(x=>P[pn(x.person_id)]=(P[pn(x.person_id)]||0)+ +x.amount)});
+  mk("c1",{type:"doughnut",data:{labels:Object.keys(C),datasets:[{data:Object.values(C),backgroundColor:pal}]}});
+  const mm=Object.entries(M).sort();mk("c2",{type:"bar",data:{labels:mm.map(x=>x[0]),datasets:[{label:"Spent (₹)",data:mm.map(x=>x[1]),backgroundColor:"#f5a524"}]}});
+  mk("c3",{type:"doughnut",data:{labels:["Myself","Others"],datasets:[{data:[me,tot-me],backgroundColor:["#14213d","#f5a524"]}]}});
+  $("#t1").innerHTML=lst(topN(C));$("#t2").innerHTML=lst(topN(P));$("#t3").innerHTML=lst([...a].sort((x,y)=>y.amount-x.amount).slice(0,5).map(e=>[`${e.description} (${e.expense_date})`,e.amount]))}
+["#ar","#af","#at"].forEach(s=>$(s).oninput=ana);
+
+/* ---------- categories ---------- */
+function catsV(){$("#cl").innerHTML=`<table>${S.cats.map(c=>`<tr><td>${esc(c.name)}</td><td class="n"><button data-e="${c.id}">Rename</button> <button class="d" data-x="${c.id}">Delete</button></td></tr>`).join("")}</table>`}
+$("#cf").onsubmit=async e=>{e.preventDefault();const name=$("#cn").value.trim();if(S.cats.some(c=>c.name.toLowerCase()===name.toLowerCase()))return toast("That category already exists");
+  const{error}=await sb.from("categories").insert({name});if(error)return toast(error.message);$("#cn").value="";await load();catsV()};
+$("#cl").onclick=async e=>{const d=e.target.dataset;if(d.e){const n=prompt("New name:",cn(d.e));if(n&&n.trim()){const{error}=await sb.from("categories").update({name:n.trim()}).eq("id",d.e);if(error)return toast(error.message);await load();catsV()}}
+  if(d.x&&confirm("Delete this category? Its expenses become Uncategorised.")){await sb.from("categories").delete().eq("id",d.x);await load();catsV()}};
+</script></body></html>
