@@ -410,6 +410,7 @@ section.on { display: block; }
   <div class="nav-links">
     <a href="#dash">Dashboard</a>
     <a href="#add">Add expense</a>
+    <a href="#budget">Budget</a>
     <a href="#hist">History</a>
     <a href="#recv">Settlements</a>
     <a href="#ana">Analytics</a>
@@ -428,12 +429,23 @@ section.on { display: block; }
 <label>Category</label><select id="cat"></select>
 <label>Who paid?</label>
 <select id="pb"><option value="self">I paid (Myself)</option><option value="other">Someone else paid for me</option></select>
+<div id="payMethodWrap"><label>How did you pay?</label><select id="payMethod"><option value="cash">Cash</option><option value="bank">Online banking / UPI</option></select></div>
 <div id="pw" hidden><label>Who paid the bill?</label><input id="pbn" list="pl" placeholder="Search or add person who paid"></div>
 <label>Paid for</label><select id="pf"><option value="self">Myself</option><option value="others">Someone else</option><option value="both">Myself and someone else</option></select>
 <div id="share" hidden><label>Who shares this?</label><div id="rows"></div>
 <div class="row"><button type="button" id="addp">+ Add person</button><label style="margin:0;display:flex;gap:8px;align-items:center;flex:2"><input type="checkbox" id="eq" style="width:auto" checked> Split equally</label></div>
 <div id="chk" style="color:var(--mut)"></div><datalist id="pl"></datalist></div>
 <label>Notes (optional)</label><textarea id="nt" rows="2"></textarea><br><br><button class="p" style="width:100%">Save expense</button></form></section>
+
+<section id="budget"><h2>Budget & balances</h2><div class="hero"><h1>Your money, accounted for</h1><div id="budgetLine"></div><div>Total left: <b id="budgetTotal"></b></div></div>
+<div class="grid" id="budgetStats"></div>
+<form class="card" id="bf"><h2>Add to your budget</h2>
+<label>Date</label><input id="bd" type="date" required>
+<label>Amount (₹)</label><input id="bamt" type="number" min="0.01" step="0.01" inputmode="decimal" required>
+<label>Add money to</label><select id="bmethod"><option value="cash">Cash</option><option value="bank">Online banking / UPI</option></select>
+<label>Note (optional)</label><input id="bnote" maxlength="200" placeholder="e.g. Monthly allowance">
+<br><br><button class="p" style="width:100%">Save budget entry</button></form>
+<div class="card"><h2>Budget activity</h2><div id="budgetHistory"></div></div></section>
 
 <section id="hist"><h2>Expense history</h2><div class="card"><div class="row">
 <input id="q" placeholder="Search"><select id="fc"></select><select id="fp"></select><input id="ff" type="date" title="From"><input id="ft" type="date" title="To"><input id="fm" type="month" title="Month">
@@ -461,7 +473,8 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const ld=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const DEF=["Food & Dining","Groceries","Transportation","Fuel","Shopping","Entertainment","Travel","Accommodation","Health","Bills & Utilities","Subscriptions","Personal Care","Other"];
 const SLOG=["My salary has two destinations:my account and somebody else's UPI","My money has wings. It never stays!","Saving money is a beautiful dream. Spending it is my reality.","I don’t track my savings. I track my financial damage!","Salary credited. Financial freedom denied."];
-let S={cats:[],people:[],exp:[],rep:[]},rows=[],shown=50,charts={};
+const BUDGET_LINES=["Is it still a budget if the snacks are emotional support?","Cash has left the chat. UPI is typing…","How much budget is left? Enough for optimism.","A budget is just a spending plan with plot twists."];
+let S={cats:[],people:[],exp:[],rep:[],bud:[]},rows=[],shown=50,charts={};
 const toast=t=>{const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display="none",3500)};
 const cn=id=>S.cats.find(c=>c.id===id)?.name||"Uncategorised",pn=id=>S.people.find(p=>p.id===id)?.name||"?";
 const mine=e=>e.expense_allocations.filter(a=>!a.person_id).reduce((s,a)=>s+ +a.amount,0);
@@ -474,15 +487,17 @@ $("#out").onclick=async e=>{e.preventDefault();await sb.auth.signOut();location.
 
 async function load(){
   const r=await Promise.all([sb.from("categories").select("*").order("name"),sb.from("people").select("*").order("name"),
-   sb.from("expenses").select("*,expense_allocations(*)").order("expense_date",{ascending:false}),sb.from("repayments").select("*").order("paid_on",{ascending:false})]);
+   sb.from("expenses").select("*,expense_allocations(*)").order("expense_date",{ascending:false}),sb.from("repayments").select("*").order("paid_on",{ascending:false}),
+   sb.from("budget_entries").select("*").order("budget_date",{ascending:false})]);
   const bad=r.find(x=>x.error);if(bad)return toast(bad.error.message);
-  [S.cats,S.people,S.exp,S.rep]=r.map(x=>x.data);
+  [S.cats,S.people,S.exp,S.rep,S.bud]=r.map(x=>x.data);
   if(!S.cats.length){const{data}=await sb.from("categories").insert(DEF.map(name=>({name}))).select();S.cats=(data||[]).sort((a,b)=>a.name.localeCompare(b.name))}
 }
 async function start(){
   $("#login").hidden=true;
   $("#app").hidden=false;
   $("#dt").value=ld(new Date());
+  $("#bd").value=ld(new Date());
   $("#menu-btn").onclick=()=>document.body.classList.toggle("menu-open");
   $("#nav-backdrop").onclick=()=>document.body.classList.remove("menu-open");
   $("#nav-close").onclick=()=>document.body.classList.remove("menu-open");
@@ -497,9 +512,39 @@ function route(){
   document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id===v));
   document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("on",a.hash==="#"+v));
   scrollTo(0,0);
-  ({dash,add:fillAdd,hist,recv,ana,cats:catsV}[v]||dash)();
+  ({dash,add:fillAdd,budget:budgetV,hist,recv,ana,cats:catsV}[v]||dash)();
 }
 const opts=(a,first)=>(first?`<option value="">${first}</option>`:"")+a.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("");
+
+/* ---------- budget ---------- */
+function budgetBalances(){
+  const added=method=>sum(S.bud.filter(b=>b.payment_method===method),b=>b.amount);
+  const spent=method=>sum(S.exp.filter(e=>!e.payer_id&&(e.payment_method||"cash")===method),e=>e.amount);
+  return{cash:added("cash")-spent("cash"),bank:added("bank")-spent("bank")};
+}
+function budgetV(){
+  const b=budgetBalances();
+  $("#budgetLine").textContent=BUDGET_LINES[Math.floor(Math.random()*BUDGET_LINES.length)];
+  $("#budgetTotal").textContent=inr(b.cash+b.bank);
+  $("#budgetStats").innerHTML=[["Cash left",inr(b.cash)],["Bank / UPI left",inr(b.bank)]].map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
+  const activity=[
+    ...S.bud.map(x=>({date:x.budget_date,method:x.payment_method,description:x.note||"Budget added",amount:+x.amount,kind:"added"})),
+    ...S.exp.filter(x=>!x.payer_id).map(x=>({date:x.expense_date,method:x.payment_method||"cash",description:x.description,amount:- +x.amount,kind:"spent"}))
+  ].sort((a,b)=>b.date.localeCompare(a.date));
+  $("#budgetHistory").innerHTML=`<table><tr><th>Date</th><th>Description</th><th>Paid via</th><th>Type</th><th class="n">Amount</th></tr>${activity.map(x=>`<tr><td>${x.date}</td><td>${esc(x.description)}</td><td>${x.method==="bank"?"Bank / UPI":"Cash"}</td><td><span class="tag ${x.kind==="added"?"done":"pend"}">${x.kind==="added"?"Budget added":"Expense"}</span></td><td class="n" style="color:${x.amount<0?"var(--bad)":"var(--ok)"}">${x.amount<0?"−":"+"}${inr(Math.abs(x.amount))}</td></tr>`).join("")||'<tr><td colspan="5">No budget activity yet. Add money to cash or bank to get started.</td></tr>'}</table>`;
+}
+$("#bf").onsubmit=async e=>{
+  e.preventDefault();
+  const amount=+$("#bamt").value;
+  if(!(amount>0))return toast("Enter an amount above zero");
+  const{error}=await sb.from("budget_entries").insert({budget_date:$("#bd").value,payment_method:$("#bmethod").value,amount,note:$("#bnote").value.trim()||null});
+  if(error)return toast(error.message);
+  $("#bf").reset();
+  $("#bd").value=ld(new Date());
+  await load();
+  budgetV();
+  toast("Budget entry saved");
+};
 
 /* ---------- settlements & balances ---------- */
 function recv_(){
@@ -520,7 +565,8 @@ function dash(){
   const toCollect=sum(R.filter(r=>r.net>0.005),r=>r.net);
   const toPay=sum(R.filter(r=>r.net<-0.005),r=>Math.abs(r.net));
   $("#dmg").textContent=inr(t);
-  const st=[["Total spent",inr(t)],["This month",inr(sum(S.exp.filter(e=>e.expense_date.startsWith(ym)),e=>e.amount))],["On myself",inr(me)],["On others",inr(t-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)],["Transactions",S.exp.length]];
+  const b=budgetBalances();
+  const st=[["Total spent",inr(t)],["This month",inr(sum(S.exp.filter(e=>e.expense_date.startsWith(ym)),e=>e.amount))],["Cash left",inr(b.cash)],["Bank / UPI left",inr(b.bank)],["On myself",inr(me)],["On others",inr(t-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)],["Transactions",S.exp.length]];
   $("#stats").innerHTML=st.map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
   const by=k=>{const m={};S.exp.forEach(e=>m[e.expense_date.slice(0,k)]=(m[e.expense_date.slice(0,k)]||0)+ +e.amount);return Object.entries(m).sort().reverse()};
   const tb=(h,a)=>`<table><tr><th>${h}</th><th class="n">Spent</th></tr>${a.map(([k,v])=>`<tr><td>${k}</td><td class="n">${inr(v)}</td></tr>`).join("")||"<tr><td colspan=2>No expenses yet. Add your first one.</td></tr>"}</table>`;
@@ -534,6 +580,9 @@ function fillAdd(){
   $("#sn").value=S.exp.length+1;
   $("#pb").value="self";
   $("#pw").hidden=true;
+  $("#payMethodWrap").hidden=false;
+  $("#payMethod").value="cash";
+  $("#payMethodWrap").hidden=false;
   $("#pbn").value="";
   $("#pf").innerHTML='<option value="self">Myself</option><option value="others">Someone else</option><option value="both">Myself and someone else</option>';
   setPf();
@@ -541,6 +590,7 @@ function fillAdd(){
 $("#pb").onchange=()=>{
   const isOther=$("#pb").value==="other";
   $("#pw").hidden=!isOther;
+  $("#payMethodWrap").hidden=isOther;
   if(isOther){
     $("#pf").innerHTML='<option value="self">Myself (they covered me — I owe them)</option><option value="both">Group split (they paid — I owe my share)</option>';
   }else{
@@ -566,7 +616,7 @@ async function pid(name){let p=S.people.find(x=>x.name.toLowerCase()===name.toLo
   const{data,error}=await sb.from("people").insert({name}).select().single();if(error)throw error;S.people.push(data);return data.id}
 $("#ef").onsubmit=async e=>{
   e.preventDefault();
-  const amount=+$("#amt").value, pf=$("#pf").value, isOther=$("#pb").value==="other";
+  const amount=+$("#amt").value, pf=$("#pf").value, isOther=$("#pb").value==="other",paymentMethod=$("#payMethod").value;
   if(!(amount>0))return toast("Enter an amount above zero");
   let payerId=null;
   if(isOther){
@@ -587,12 +637,13 @@ $("#ef").onsubmit=async e=>{
       al=[];
       for(const r of rows)al.push({person_id:r.fixed?null:await pid(r.name.trim()),amount:+r.amt});
     }
-    const{error}=await sb.rpc("add_expense",{p_date:$("#dt").value,p_desc:$("#ds").value.trim(),p_amount:amount,p_cat:$("#cat").value||null,p_for:pf,p_notes:$("#nt").value||null,p_allocs:al,p_payer:payerId});
+    const{error}=await sb.rpc("add_expense",{p_date:$("#dt").value,p_desc:$("#ds").value.trim(),p_amount:amount,p_cat:$("#cat").value||null,p_for:pf,p_notes:$("#nt").value||null,p_allocs:al,p_payer:payerId,p_payment_method:paymentMethod});
     if(error)throw error;
     toast("Expense saved");
     $("#ef").reset();
     $("#pb").value="self";
     $("#pw").hidden=true;
+    $("#payMethodWrap").hidden=false;
     $("#dt").value=ld(new Date());
     rows=[];
     await load();
@@ -606,14 +657,15 @@ function filt(){const q=$("#q").value.toLowerCase(),c=$("#fc").value,p=$("#fp").
   let a=S.exp.filter(e=>(!q||(e.description+" "+(e.notes||"")).toLowerCase().includes(q))&&(!c||e.category_id===c)&&(!p||(e.payer_id===p||e.expense_allocations.some(x=>x.person_id===p)))&&(!f||e.expense_date>=f)&&(!t||e.expense_date<=t)&&(!m||e.expense_date.startsWith(m)));
   const so=$("#so").value;return a.sort((x,y)=>so==="o"?x.expense_date.localeCompare(y.expense_date):so==="h"?y.amount-x.amount:so==="l"?x.amount-y.amount:y.expense_date.localeCompare(x.expense_date))}
 function drawHist(){const a=filt(),pfl={self:"Myself",others:"Someone else",both:"Myself + others"};
-  $("#ht").innerHTML=`<table><tr><th>S.No.</th><th>Date</th><th>Description</th><th>Category</th><th class="n">Amount</th><th>Paid by</th><th>Paid for</th><th>Shares</th><th>Actions</th></tr>${a.slice(0,shown).map((e,i)=>{
+  $("#ht").innerHTML=`<table><tr><th>S.No.</th><th>Date</th><th>Description</th><th>Category</th><th class="n">Amount</th><th>Paid by</th><th>Paid via</th><th>Paid for</th><th>Shares</th><th>Actions</th></tr>${a.slice(0,shown).map((e,i)=>{
     const payerTag=e.payer_id?`<span class="tag pend">${esc(pn(e.payer_id))}</span>`:`<span class="tag done">Myself</span>`;
+    const paidVia=e.payer_id?"—":(e.payment_method==="bank"?"Bank / UPI":"Cash");
     const shareDesc=e.expense_allocations.filter(x=>x.person_id).map(x=>esc(pn(x.person_id))+" "+inr(x.amount)).join(", ")||(e.payer_id?"You owe "+esc(pn(e.payer_id)):"—");
-    return `<tr><td>${i+1}</td><td>${e.expense_date}</td><td>${esc(e.description)}</td><td>${esc(cn(e.category_id))}</td><td class="n">${inr(e.amount)}</td><td>${payerTag}</td><td>${pfl[e.paid_for]||e.paid_for}</td><td>${shareDesc}</td><td><button data-v="${e.id}">View</button> <button class="d" data-d="${e.id}">Delete</button></td></tr>`;
-  }).join("")||'<tr><td colspan="9">No matching expenses.</td></tr>'}</table>`;
+    return `<tr><td>${i+1}</td><td>${e.expense_date}</td><td>${esc(e.description)}</td><td>${esc(cn(e.category_id))}</td><td class="n">${inr(e.amount)}</td><td>${payerTag}</td><td>${paidVia}</td><td>${pfl[e.paid_for]||e.paid_for}</td><td>${shareDesc}</td><td><button data-v="${e.id}">View</button> <button class="d" data-d="${e.id}">Delete</button></td></tr>`;
+  }).join("")||'<tr><td colspan="10">No matching expenses.</td></tr>'}</table>`;
   $("#more").hidden=a.length<=shown}
 ["#q","#fc","#fp","#ff","#ft","#fm","#so"].forEach(s=>$(s).oninput=()=>{shown=50;drawHist()});$("#more").onclick=()=>{shown+=50;drawHist()};
-$("#ht").onclick=async e=>{const d=e.target.dataset;if(d.v){const x=S.exp.find(y=>y.id===d.v);const payerTxt=x.payer_id?`Paid by: ${pn(x.payer_id)}`:"Paid by: Myself";alert(`${x.description}\n${x.expense_date} · ${inr(x.amount)}\n${payerTxt}\n${x.notes||"No notes"}\n\nShares:\n`+x.expense_allocations.map(a=>(a.person_id?pn(a.person_id):"Myself")+": "+inr(a.amount)).join("\n"))}
+$("#ht").onclick=async e=>{const d=e.target.dataset;if(d.v){const x=S.exp.find(y=>y.id===d.v);const payerTxt=x.payer_id?`Paid by: ${pn(x.payer_id)}`:`Paid by: Myself via ${x.payment_method==="bank"?"bank / UPI":"cash"}`;alert(`${x.description}\n${x.expense_date} · ${inr(x.amount)}\n${payerTxt}\n${x.notes||"No notes"}\n\nShares:\n`+x.expense_allocations.map(a=>(a.person_id?pn(a.person_id):"Myself")+": "+inr(a.amount)).join("\n"))}
   if(d.d&&confirm("Delete this expense and its shares? Balances will update.")){const{error}=await sb.from("expenses").delete().eq("id",d.d);if(error)return toast(error.message);await load();drawHist();toast("Deleted")}};
 
 /* ---------- settlements & money to collect / owe ---------- */
