@@ -97,6 +97,8 @@ button.d { color: var(--bad); }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--gold); }
 label { display: block; font-weight: 600; font-size: 13px; margin: 10px 0 4px; }
 form input, form select, form textarea { width: 100%; }
+dialog { width: min(420px, calc(100% - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: var(--r); color: var(--ink); background: var(--card); }
+dialog::backdrop { background: rgba(15, 23, 42, 0.55); }
 
 /* ---------- Flex Rows ---------- */
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -461,6 +463,19 @@ section.on { display: block; }
 <section id="cats"><h2>Categories</h2><div class="card"><form class="row" id="cf"><input id="cn" placeholder="New category" required maxlength="40"><button class="p">Add category</button></form><div id="cl"></div></div></section>
 </main></div>
 
+<dialog id="repaymentDialog">
+<form id="repaymentForm">
+  <h2>Record money received</h2>
+  <p id="repaymentPrompt"></p>
+  <label for="repaymentMethod">Received via</label>
+  <select id="repaymentMethod"><option value="cash">Cash</option><option value="bank">Bank / UPI</option></select>
+  <div class="row" style="margin-top:16px;margin-bottom:0">
+    <button type="button" id="cancelRepayment">Cancel</button>
+    <button class="p" type="submit">Save received payment</button>
+  </div>
+</form>
+</dialog>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
@@ -518,7 +533,8 @@ const opts=(a,first)=>(first?`<option value="">${first}</option>`:"")+a.map(x=>`
 
 /* ---------- budget ---------- */
 function budgetBalances(){
-  const added=method=>sum(S.bud.filter(b=>b.payment_method===method),b=>b.amount);
+  const added=method=>sum(S.bud.filter(b=>b.payment_method===method),b=>b.amount)
+    +sum(S.rep.filter(r=>r.direction==="received"&&r.payment_method===method),r=>r.amount);
   const spent=method=>sum(S.exp.filter(e=>!e.payer_id&&(e.payment_method||"cash")===method),e=>e.amount);
   return{cash:added("cash")-spent("cash"),bank:added("bank")-spent("bank")};
 }
@@ -529,9 +545,10 @@ function budgetV(){
   $("#budgetStats").innerHTML=[["Cash left",inr(b.cash)],["Bank / UPI left",inr(b.bank)]].map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
   const activity=[
     ...S.bud.map(x=>({id:x.id,date:x.budget_date,method:x.payment_method,description:x.note||"Budget added",amount:+x.amount,kind:"added"})),
+    ...S.rep.filter(x=>x.direction==="received").map(x=>({date:x.paid_on,method:x.payment_method||"cash",description:`Repayment from ${pn(x.person_id)}`,amount:+x.amount,kind:"received"})),
     ...S.exp.filter(x=>!x.payer_id).map(x=>({date:x.expense_date,method:x.payment_method||"cash",description:x.description,amount:- +x.amount,kind:"spent"}))
   ].sort((a,b)=>b.date.localeCompare(a.date));
-  $("#budgetHistory").innerHTML=`<table><tr><th>Date</th><th>Description</th><th>Paid via</th><th>Type</th><th class="n">Amount</th><th>Action</th></tr>${activity.map(x=>`<tr><td>${x.date}</td><td>${esc(x.description)}</td><td>${x.method==="bank"?"Bank / UPI":"Cash"}</td><td><span class="tag ${x.kind==="added"?"done":"pend"}">${x.kind==="added"?"Budget added":"Expense"}</span></td><td class="n" style="color:${x.amount<0?"var(--bad)":"var(--ok)"}">${x.amount<0?"−":"+"}${inr(Math.abs(x.amount))}</td><td>${x.kind==="added"?`<button class="d" data-budget-delete="${x.id}">Delete</button>`:"—"}</td></tr>`).join("")||'<tr><td colspan="6">No budget activity yet. Add money to cash or bank to get started.</td></tr>'}</table>`;
+  $("#budgetHistory").innerHTML=`<table><tr><th>Date</th><th>Description</th><th>Paid via</th><th>Type</th><th class="n">Amount</th><th>Action</th></tr>${activity.map(x=>`<tr><td>${x.date}</td><td>${esc(x.description)}</td><td>${x.method==="bank"?"Bank / UPI":"Cash"}</td><td><span class="tag ${x.kind==="spent"?"pend":"done"}">${x.kind==="added"?"Budget added":x.kind==="received"?"Repayment received":"Expense"}</span></td><td class="n" style="color:${x.amount<0?"var(--bad)":"var(--ok)"}">${x.amount<0?"−":"+"}${inr(Math.abs(x.amount))}</td><td>${x.kind==="added"?`<button class="d" data-budget-delete="${x.id}">Delete</button>`:"—"}</td></tr>`).join("")||'<tr><td colspan="6">No budget activity yet. Add money to cash or bank to get started.</td></tr>'}</table>`;
 }
 $("#budgetHistory").onclick=async e=>{
   const id=e.target.dataset.budgetDelete;
@@ -702,22 +719,49 @@ function recv(){
     if(p.iPaid>0)reps.push(`Paid ${inr(p.iPaid)}`);
     return `<tr><td><b>${esc(p.name)}</b></td><td class="n">${inr(p.theyOwe)}</td><td class="n">${inr(p.iOwe)}</td><td class="n" style="font-size:12px;color:var(--mut)">${reps.join("<br>")||"—"}</td><td>${netHtml}</td><td>${statusHtml}</td><td>${actHtml}</td></tr>`;
   }).join("")||'<tr><td colspan="7">No balances or debts yet. Add an expense to get started.</td></tr>'}</table>`;
-  $("#rh").innerHTML=`<table><tr><th>Date</th><th>Person</th><th>Type</th><th class="n">Amount</th><th></th></tr>${S.rep.map(r=>{
+  $("#rh").innerHTML=`<table><tr><th>Date</th><th>Person</th><th>Type</th><th>Paid via</th><th class="n">Amount</th><th></th></tr>${S.rep.map(r=>{
     const isPaid=r.direction==="paid";
-    return `<tr><td>${r.paid_on}</td><td>${esc(pn(r.person_id))}</td><td><span class="tag ${isPaid?"pend":"done"}">${isPaid?"You repaid them":"They paid you"}</span></td><td class="n">${inr(r.amount)}</td><td><button class="d" data-rd="${r.id}">Delete</button></td></tr>`;
-  }).join("")||'<tr><td colspan="5">No repayments recorded.</td></tr>'}</table>`;
+    return `<tr><td>${r.paid_on}</td><td>${esc(pn(r.person_id))}</td><td><span class="tag ${isPaid?"pend":"done"}">${isPaid?"You repaid them":"They paid you"}</span></td><td>${isPaid?"—":r.payment_method==="bank"?"Bank / UPI":"Cash"}</td><td class="n">${inr(r.amount)}</td><td><button class="d" data-rd="${r.id}">Delete</button></td></tr>`;
+  }).join("")||'<tr><td colspan="6">No repayments recorded.</td></tr>'}</table>`;
 }
-async function pay(person,amt,dir="received"){
+async function pay(person,amt,dir="received",method="cash"){
   if(!(amt>0))return toast("Enter an amount above zero");
-  const{error}=await sb.from("repayments").insert({person_id:person,amount:amt,paid_on:ld(new Date()),direction:dir});
+  const{error}=await sb.from("repayments").insert({person_id:person,amount:amt,paid_on:ld(new Date()),direction:dir,payment_method:method});
   if(error)return toast(error.message);
-  await load();recv();toast(dir==="paid"?"Payment recorded (debt settled)":"Repayment received recorded");
+  await load();recv();budgetV();dash();toast(dir==="paid"?"Payment recorded (debt settled)":"Repayment received recorded");
 }
+let pendingReceived=null;
+function chooseReceived(person,amt){
+  pendingReceived={person,amt};
+  $("#repaymentPrompt").textContent=`Record ${inr(amt)} received from ${pn(person)}.`;
+  $("#repaymentMethod").value="cash";
+  $("#repaymentDialog").showModal();
+}
+$("#cancelRepayment").onclick=()=>$("#repaymentDialog").close();
+$("#repaymentForm").onsubmit=async e=>{
+  e.preventDefault();
+  if(!pendingReceived)return;
+  const{person,amt}=pendingReceived;
+  pendingReceived=null;
+  $("#repaymentDialog").close();
+  await pay(person,amt,"received",$("#repaymentMethod").value);
+};
 $("#recv").onclick=async e=>{
   const d=e.target.dataset;
-  if(d.p){const amt=+$("#r"+d.p).value;pay(d.p,amt,d.dir||"received")}
-  if(d.all&&confirm(`Record ${inr(+d.l)} as ${d.dir==="paid"?"paid to settle your debt":"received"}?`))pay(d.all,+d.l,d.dir||"received");
-  if(d.rd&&confirm("Delete this repayment? The balance will go back up.")){await sb.from("repayments").delete().eq("id",d.rd);await load();recv()}
+  if(d.p){
+    const amt=+$("#r"+d.p).value;
+    if(d.dir==="received")chooseReceived(d.p,amt);
+    else pay(d.p,amt,d.dir||"received");
+  }
+  if(d.all){
+    if(d.dir==="received")chooseReceived(d.all,+d.l);
+    else if(confirm(`Record ${inr(+d.l)} as paid to settle your debt?`))pay(d.all,+d.l,d.dir||"received");
+  }
+  if(d.rd&&confirm("Delete this repayment? The balance will go back up.")){
+    const{error}=await sb.from("repayments").delete().eq("id",d.rd);
+    if(error)return toast(error.message);
+    await load();recv();budgetV();dash();
+  }
 };
 
 /* ---------- analytics ---------- */
