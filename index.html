@@ -421,7 +421,7 @@ section.on { display: block; }
   </div>
 </nav>
 <main>
-<section id="dash"><div class="hero"><h1 id="slog"></h1><div>Total damage so far: <b id="dmg"></b></div></div><div class="grid" id="stats"></div><div class="card" style="margin-top:16px"><h2>Summaries</h2><div id="sums"></div></div></section>
+<section id="dash"><div class="hero"><h1 id="slog"></h1><div>Total spend (myself + to collect): <b id="dmg"></b></div></div><div class="grid" id="stats"></div><div class="card" style="margin-top:16px"><h2>Summaries</h2><div id="sums"></div></div></section>
 
 <section id="add"><h2>Add expense</h2><form class="card" id="ef">
 <label>Serial no.</label><input id="sn" disabled>
@@ -457,7 +457,7 @@ section.on { display: block; }
 <section id="recv"><h2>Settlements & Balances</h2><div class="card" id="rt"></div><div class="card"><h2>Repayment & settlement history</h2><div id="rh"></div></div></section>
 
 <section id="ana"><h2>Analytics</h2><div class="row"><select id="ar"><option value="week">This week</option><option value="month" selected>This month</option><option value="last">Last month</option><option value="3m">Last 3 months</option><option value="year">This year</option><option value="custom">Custom range</option></select><input id="af" type="date"><input id="at" type="date"></div>
-<div class="grid" id="as"></div><div class="grid chart-grid" style="margin-top:16px"><div class="card"><h2>By category</h2><div class="cw"><canvas id="c1"></canvas></div></div><div class="card"><h2>Monthly trend</h2><div class="cw"><canvas id="c2"></canvas></div></div><div class="card"><h2>Myself vs others</h2><div class="cw"><canvas id="c3"></canvas></div></div></div>
+<div class="grid" id="as"></div><div class="grid chart-grid" style="margin-top:16px"><div class="card"><h2>Expense volume by category</h2><div class="cw"><canvas id="c1"></canvas></div></div><div class="card"><h2>Monthly expense volume</h2><div class="cw"><canvas id="c2"></canvas></div></div><div class="card"><h2>Myself vs others</h2><div class="cw"><canvas id="c3"></canvas></div></div></div>
 <div class="grid list-grid"><div class="card"><h2>Top categories</h2><div id="t1"></div></div><div class="card"><h2>Top people</h2><div id="t2"></div></div><div class="card"><h2>Highest expenses</h2><div id="t3"></div></div></div></section>
 
 <section id="cats"><h2>Categories</h2><div class="card"><form class="row" id="cf"><input id="cn" placeholder="New category" required maxlength="40"><button class="p">Add category</button></form><div id="cl"></div></div></section>
@@ -502,7 +502,7 @@ $("#out").onclick=async e=>{e.preventDefault();await sb.auth.signOut();location.
 
 async function load(){
   const r=await Promise.all([sb.from("categories").select("*").order("name"),sb.from("people").select("*").order("name"),
-   sb.from("expenses").select("*,expense_allocations(*)").order("expense_date",{ascending:false}),sb.from("repayments").select("*").order("paid_on",{ascending:false}),
+   sb.from("expenses").select("*,expense_allocations(*)").order("expense_date",{ascending:false}).order("created_at",{ascending:false}),sb.from("repayments").select("*").order("paid_on",{ascending:false}),
    sb.from("budget_entries").select("*").order("budget_date",{ascending:false})]);
   const bad=r.find(x=>x.error);if(bad)return toast(bad.error.message);
   [S.cats,S.people,S.exp,S.rep,S.bud]=r.map(x=>x.data);
@@ -573,15 +573,20 @@ $("#bf").onsubmit=async e=>{
 };
 
 /* ---------- settlements & balances ---------- */
-function recv_(){
+function recv_(expenses=S.exp,repayments=S.rep){
   return S.people.map(p=>{
-    const theyOwe=sum(S.exp.filter(e=>!e.payer_id).flatMap(e=>e.expense_allocations).filter(a=>a.person_id===p.id),a=>a.amount);
-    const iOwe=sum(S.exp.filter(e=>e.payer_id===p.id).flatMap(e=>e.expense_allocations).filter(a=>!a.person_id),a=>a.amount);
-    const theyPaid=sum(S.rep.filter(r=>r.person_id===p.id&&(!r.direction||r.direction==="received")),r=>r.amount);
-    const iPaid=sum(S.rep.filter(r=>r.person_id===p.id&&r.direction==="paid"),r=>r.amount);
+    const theyOwe=sum(expenses.filter(e=>!e.payer_id).flatMap(e=>e.expense_allocations).filter(a=>a.person_id===p.id),a=>a.amount);
+    const iOwe=sum(expenses.filter(e=>e.payer_id===p.id).flatMap(e=>e.expense_allocations).filter(a=>!a.person_id),a=>a.amount);
+    const theyPaid=sum(repayments.filter(r=>r.person_id===p.id&&(!r.direction||r.direction==="received")),r=>r.amount);
+    const iPaid=sum(repayments.filter(r=>r.person_id===p.id&&r.direction==="paid"),r=>r.amount);
     const net=(theyOwe-theyPaid)-(iOwe-iPaid);
     return{...p,theyOwe,iOwe,theyPaid,iPaid,net};
   }).filter(p=>p.theyOwe>0||p.iOwe>0||p.theyPaid>0||p.iPaid>0);
+}
+function spending(expenses,repayments){
+  const personal=sum(expenses,mine);
+  const collectable=sum(recv_(expenses,repayments).filter(r=>r.net>0.005),r=>r.net);
+  return{personal,collectable,total:personal+collectable};
 }
 
 /* ---------- dashboard ---------- */
@@ -590,12 +595,20 @@ function dash(){
   const t=sum(S.exp,e=>e.amount),me=sum(S.exp,mine),R=recv_(),ym=ld(new Date()).slice(0,7);
   const toCollect=sum(R.filter(r=>r.net>0.005),r=>r.net);
   const toPay=sum(R.filter(r=>r.net<-0.005),r=>Math.abs(r.net));
-  $("#dmg").textContent=inr(t);
+  const monthExpenses=S.exp.filter(e=>e.expense_date.startsWith(ym));
+  const monthRepayments=S.rep.filter(r=>r.paid_on.startsWith(ym));
+  const totalSpend=spending(S.exp,S.rep).total,monthSpend=spending(monthExpenses,monthRepayments).total;
+  $("#dmg").textContent=inr(totalSpend);
   const b=budgetBalances();
-  const st=[["Total spent",inr(t)],["This month",inr(sum(S.exp.filter(e=>e.expense_date.startsWith(ym)),e=>e.amount))],["Cash left",inr(b.cash)],["Bank / UPI left",inr(b.bank)],["On myself",inr(me)],["On others",inr(t-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)],["Transactions",S.exp.length]];
+  const st=[["Total spent",inr(totalSpend)],["This month (self + collect)",inr(monthSpend)],["Cash left",inr(b.cash)],["Bank / UPI left",inr(b.bank)],["On myself",inr(me)],["On others",inr(t-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)],["Transactions",S.exp.length]];
   $("#stats").innerHTML=st.map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
-  const by=k=>{const m={};S.exp.forEach(e=>m[e.expense_date.slice(0,k)]=(m[e.expense_date.slice(0,k)]||0)+ +e.amount);return Object.entries(m).sort().reverse()};
-  const tb=(h,a)=>`<table><tr><th>${h}</th><th class="n">Spent</th></tr>${a.map(([k,v])=>`<tr><td>${k}</td><td class="n">${inr(v)}</td></tr>`).join("")||"<tr><td colspan=2>No expenses yet. Add your first one.</td></tr>"}</table>`;
+  const by=k=>{
+    const groups={};
+    S.exp.forEach(e=>(groups[e.expense_date.slice(0,k)]??={expenses:[],repayments:[]}).expenses.push(e));
+    S.rep.forEach(r=>(groups[r.paid_on.slice(0,k)]??={expenses:[],repayments:[]}).repayments.push(r));
+    return Object.entries(groups).map(([period,g])=>[period,spending(g.expenses,g.repayments).total]).sort().reverse();
+  };
+  const tb=(h,a)=>`<table><tr><th>${h}</th><th class="n">Self + to collect</th></tr>${a.map(([k,v])=>`<tr><td>${k}</td><td class="n">${inr(v)}</td></tr>`).join("")||"<tr><td colspan=2>No expenses yet. Add your first one.</td></tr>"}</table>`;
   $("#sums").innerHTML=tb("Month",by(7).slice(0,12))+"<br>"+tb("Year",by(4));
 }
 
@@ -681,17 +694,21 @@ $("#ef").onsubmit=async e=>{
 function hist(){const v=x=>$(x).value,keepC=v("#fc"),keepP=v("#fp");$("#fc").innerHTML=opts(S.cats,"All categories");$("#fp").innerHTML=opts(S.people,"All people");$("#fc").value=keepC;$("#fp").value=keepP;drawHist()}
 function filt(){const q=$("#q").value.toLowerCase(),c=$("#fc").value,p=$("#fp").value,f=$("#ff").value,t=$("#ft").value,m=$("#fm").value;
   let a=S.exp.filter(e=>(!q||(e.description+" "+(e.notes||"")).toLowerCase().includes(q))&&(!c||e.category_id===c)&&(!p||(e.payer_id===p||e.expense_allocations.some(x=>x.person_id===p)))&&(!f||e.expense_date>=f)&&(!t||e.expense_date<=t)&&(!m||e.expense_date.startsWith(m)));
-  const so=$("#so").value;return a.sort((x,y)=>so==="o"?x.expense_date.localeCompare(y.expense_date):so==="h"?y.amount-x.amount:so==="l"?x.amount-y.amount:y.expense_date.localeCompare(x.expense_date))}
+  const stamp=e=>String(e.created_at||"");
+  const newest=(x,y)=>y.expense_date.localeCompare(x.expense_date)||stamp(y).localeCompare(stamp(x));
+  const oldest=(x,y)=>x.expense_date.localeCompare(y.expense_date)||stamp(x).localeCompare(stamp(y));
+  const so=$("#so").value;return a.sort((x,y)=>so==="o"?oldest(x,y):so==="h"?y.amount-x.amount||newest(x,y):so==="l"?x.amount-y.amount||newest(x,y):newest(x,y))}
 function drawHist(){const a=filt(),pfl={self:"Myself",others:"Someone else",both:"Myself + others"};
-  $("#ht").innerHTML=`<table><tr><th>S.No.</th><th>Date</th><th>Description</th><th>Category</th><th class="n">Amount</th><th>Paid by</th><th>Paid via</th><th>Paid for</th><th>Shares</th><th>Actions</th></tr>${a.slice(0,shown).map((e,i)=>{
+  const time=e=>e.created_at?new Date(e.created_at).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"—";
+  $("#ht").innerHTML=`<table><tr><th>S.No.</th><th>Date & time</th><th>Description</th><th>Category</th><th class="n">Amount</th><th>Paid by</th><th>Paid via</th><th>Paid for</th><th>Shares</th><th>Actions</th></tr>${a.slice(0,shown).map((e,i)=>{
     const payerTag=e.payer_id?`<span class="tag pend">${esc(pn(e.payer_id))}</span>`:`<span class="tag done">Myself</span>`;
     const paidVia=e.payer_id?"—":(e.payment_method==="bank"?"Bank / UPI":"Cash");
     const shareDesc=e.expense_allocations.filter(x=>x.person_id).map(x=>esc(pn(x.person_id))+" "+inr(x.amount)).join(", ")||(e.payer_id?"You owe "+esc(pn(e.payer_id)):"—");
-    return `<tr><td>${i+1}</td><td>${e.expense_date}</td><td>${esc(e.description)}</td><td>${esc(cn(e.category_id))}</td><td class="n">${inr(e.amount)}</td><td>${payerTag}</td><td>${paidVia}</td><td>${pfl[e.paid_for]||e.paid_for}</td><td>${shareDesc}</td><td><button data-v="${e.id}">View</button> <button class="d" data-d="${e.id}">Delete</button></td></tr>`;
+    return `<tr><td>${i+1}</td><td>${e.expense_date}<br><small style="color:var(--mut)">${time(e)}</small></td><td>${esc(e.description)}</td><td>${esc(cn(e.category_id))}</td><td class="n">${inr(e.amount)}</td><td>${payerTag}</td><td>${paidVia}</td><td>${pfl[e.paid_for]||e.paid_for}</td><td>${shareDesc}</td><td><button data-v="${e.id}">View</button> <button class="d" data-d="${e.id}">Delete</button></td></tr>`;
   }).join("")||'<tr><td colspan="10">No matching expenses.</td></tr>'}</table>`;
   $("#more").hidden=a.length<=shown}
 ["#q","#fc","#fp","#ff","#ft","#fm","#so"].forEach(s=>$(s).oninput=()=>{shown=50;drawHist()});$("#more").onclick=()=>{shown+=50;drawHist()};
-$("#ht").onclick=async e=>{const d=e.target.dataset;if(d.v){const x=S.exp.find(y=>y.id===d.v);const payerTxt=x.payer_id?`Paid by: ${pn(x.payer_id)}`:`Paid by: Myself via ${x.payment_method==="bank"?"bank / UPI":"cash"}`;alert(`${x.description}\n${x.expense_date} · ${inr(x.amount)}\n${payerTxt}\n${x.notes||"No notes"}\n\nShares:\n`+x.expense_allocations.map(a=>(a.person_id?pn(a.person_id):"Myself")+": "+inr(a.amount)).join("\n"))}
+$("#ht").onclick=async e=>{const d=e.target.dataset;if(d.v){const x=S.exp.find(y=>y.id===d.v);const payerTxt=x.payer_id?`Paid by: ${pn(x.payer_id)}`:`Paid by: Myself via ${x.payment_method==="bank"?"bank / UPI":"cash"}`;const created=x.created_at?new Date(x.created_at).toLocaleString():"Time unavailable";alert(`${x.description}\n${x.expense_date} · ${created} · ${inr(x.amount)}\n${payerTxt}\n${x.notes||"No notes"}\n\nShares:\n`+x.expense_allocations.map(a=>(a.person_id?pn(a.person_id):"Myself")+": "+inr(a.amount)).join("\n"))}
   if(d.d&&confirm("Delete this expense and its shares? Balances will update.")){const{error}=await sb.from("expenses").delete().eq("id",d.d);if(error)return toast(error.message);await load();drawHist();toast("Deleted")}};
 
 /* ---------- settlements & money to collect / owe ---------- */
@@ -774,11 +791,12 @@ const lst=a=>a.length?`<table>${a.map(([k,v])=>`<tr><td>${esc(k)}</td><td class=
 function mk(id,cfg){charts[id]?.destroy();charts[id]=new Chart($("#"+id),{...cfg,options:{responsive:true,maintainAspectRatio:false,...(cfg.options||{})}})}
 function ana(){const[f,t]=rng($("#ar").value);$("#af").hidden=$("#at").hidden=$("#ar").value!=="custom";
   const a=S.exp.filter(e=>e.expense_date>=f&&e.expense_date<=t),tot=sum(a,e=>e.amount),me=sum(a,mine);
+  const repayments=S.rep.filter(r=>r.paid_on>=f&&r.paid_on<=t),periodSpend=spending(a,repayments);
   const first=a.length?a.map(e=>e.expense_date).sort()[0]:ld(new Date()),from=f>first?f:first,today=ld(new Date()),to=t<today?t:today;
-  const days=Math.max(1,Math.round((new Date(to)-new Date(from))/864e5)+1),months=new Set(a.map(e=>e.expense_date.slice(0,7))).size||1,R=recv_();
+  const days=Math.max(1,Math.round((new Date(to)-new Date(from))/864e5)+1),months=new Set(a.map(e=>e.expense_date.slice(0,7))).size||1,R=recv_(a,repayments);
   const toCollect=sum(R.filter(r=>r.net>0.005),r=>r.net);
   const toPay=sum(R.filter(r=>r.net<-0.005),r=>Math.abs(r.net));
-  $("#as").innerHTML=[["Spent",inr(tot)],["Avg per day",inr(tot/days)],["Avg per month",inr(tot/months)],["On myself",inr(me)],["On others",inr(tot-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)]].map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
+  $("#as").innerHTML=[["Spent (self + collect)",inr(periodSpend.total)],["Expense volume",inr(tot)],["Avg per day",inr(periodSpend.total/days)],["Avg per month",inr(periodSpend.total/months)],["On myself",inr(me)],["On others",inr(tot-me)],["To collect",inr(toCollect)],["You owe others",inr(toPay)]].map(([l,v])=>`<div class="card stat" style="margin:0"><span>${l}</span><b>${v}</b></div>`).join("");
   const C={},M={},P={},pal=["#f59e0b","#10b981","#3b82f6","#ec4899","#8b5cf6","#06b6d4","#f97316","#14b8a6","#6366f1","#e11d48","#84cc16"];
   a.forEach(e=>{const c=cn(e.category_id);C[c]=(C[c]||0)+ +e.amount;const m=e.expense_date.slice(0,7);M[m]=(M[m]||0)+ +e.amount;e.expense_allocations.filter(x=>x.person_id).forEach(x=>P[pn(x.person_id)]=(P[pn(x.person_id)]||0)+ +x.amount)});
   mk("c1",{type:"doughnut",data:{labels:Object.keys(C),datasets:[{data:Object.values(C),backgroundColor:pal}]}});
